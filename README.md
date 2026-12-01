@@ -2,6 +2,8 @@
 
 一个用 C++17 和 raylib 写的三关回合制解谜游戏。第一轮留下行动轨迹，第二轮让影子沿着你的轨迹走，同时操控现在的自己前往出口。
 
+![第二关玩法演示：录下路线，影子踩住踏板开门，玩家走到出口](media/shadow-relay-level-2.gif)
+
 [下载 Windows 64 位试玩包（ZIP）](https://raw.githubusercontent.com/hi-jingjie/shadow-relay/main/playtest/ShadowRelay-v0.1.0-windows-x64.zip)，解压后双击 `ShadowRelay.exe`。试玩无需安装 VS Code 或编译器。
 
 第一关先按两次 `D`，然后按 `Tab` 回到起点。绕过墙壁走到绿色出口，按 `Enter` 进入下一关。后两关要让影子踩住踏板，在门打开时穿过去。
