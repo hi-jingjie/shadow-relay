@@ -1,5 +1,6 @@
 #include "game.hpp"
 
+#include <algorithm>
 #include <array>
 #include <string_view>
 
@@ -87,7 +88,12 @@ char Game::tileAt(Position position) const {
 bool Game::gateOpen(char gate) const {
     if (gate != 'A' && gate != 'B') return false;
     const char plate = gate == 'A' ? 'a' : 'b';
-    return tileAt(player_) == plate || (phase_ != Phase::Recording && tileAt(shadow_) == plate);
+    return tileAt(player_) == plate || (phase_ != Phase::Recording && tileAt(shadow()) == plate);
+}
+
+Position Game::shadow() const {
+    const auto played = std::min(replayTurn(), recordedTurns());
+    return played == 0 ? start_ : recording_[played - 1];
 }
 
 void Game::step(Move move) {
@@ -95,11 +101,8 @@ void Game::step(Move move) {
     const bool recording = phase_ == Phase::Recording;
     if (recording && recording_.size() == recordingLimit) return;
 
-    // Update the shadow first so a plate can open its gate for this turn.
-    if (!recording) {
-        if (replayTurn_ < recording_.size()) shadow_ = recording_[replayTurn_];
-        ++replayTurn_;
-    }
+    // Counting the turn advances the shadow before the player checks the gate.
+    if (!recording) replayHistory_.push_back(player_);
 
     const Position next = offset(player_, move);
     const char tile = tileAt(next);
@@ -117,8 +120,18 @@ void Game::step(Move move) {
 bool Game::beginReplay() {
     if (phase_ != Phase::Recording || recording_.empty()) return false;
     player_ = start_;
-    shadow_ = start_;
-    replayTurn_ = 0;
+    phase_ = Phase::Replaying;
+    return true;
+}
+
+bool Game::canUndo() const {
+    return !replayHistory_.empty() && (phase_ == Phase::Replaying || phase_ == Phase::Cleared);
+}
+
+bool Game::undo() {
+    if (!canUndo()) return false;
+    player_ = replayHistory_.back();
+    replayHistory_.pop_back();
     phase_ = Phase::Replaying;
     return true;
 }
@@ -133,9 +146,8 @@ void Game::restart() {
         }
     }
     player_ = start_;
-    shadow_ = start_;
     recording_.clear();
-    replayTurn_ = 0;
+    replayHistory_.clear();
     phase_ = Phase::Recording;
 }
 

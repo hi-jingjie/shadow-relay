@@ -28,6 +28,8 @@ public:
 
     void step(Move move);
     bool beginReplay();
+    bool canUndo() const;
+    bool undo();
     void restart();
     void advance();
 
@@ -35,20 +37,19 @@ public:
     bool gateOpen(char gate) const;
     std::size_t levelIndex() const { return levelIndex_; }
     std::size_t recordedTurns() const { return recording_.size(); }
-    std::size_t replayTurn() const { return replayTurn_; }
+    std::size_t replayTurn() const { return replayHistory_.size(); }
     const std::vector<Position>& recording() const { return recording_; }
     Phase phase() const { return phase_; }
     Position player() const { return player_; }
-    Position shadow() const { return shadow_; }
+    Position shadow() const;
 
 private:
     std::size_t levelIndex_ = 0;
-    std::size_t replayTurn_ = 0;
     Phase phase_ = Phase::Recording;
     Position start_{};
     Position player_{};
-    Position shadow_{};
     std::vector<Position> recording_;
+    std::vector<Position> replayHistory_;
 };
 
 }  // namespace relay

@@ -46,7 +46,7 @@ struct Text {
 enum Label {
     Title, Levels, Recording, Replaying, Cleared, Finished, Objective, Legend,
     Player, Shadow, Exit, Plate, LockedGate, OpenGate, Controls, MoveKey,
-    MoveAction, WaitAction, PlayAction, ResetAction, NextAction, AgainAction,
+    MoveAction, WaitAction, PlayAction, UndoAction, ResetAction, NextAction, AgainAction,
     Trace, Progress, ShadowStopped, NextHint, FinalHint, FinishedHint, LastAction,
     LevelOne, LevelTwo, LevelThree, IntroOne, IntroTwo, IntroThree, HelpOne,
     HelpTwo, HelpThree, LabelCount
@@ -72,6 +72,7 @@ constexpr std::array<Text, LabelCount> labels{{
     {u8"移动", "Move"},
     {u8"原地等待", "Wait one turn"},
     {u8"开始回放", "Begin replay"},
+    {u8"撤销一步", "Undo one turn"},
     {u8"重开本关", "Restart level"},
     {u8"下一关", "Next level"},
     {u8"再玩一次", "Play again"},
@@ -392,10 +393,11 @@ void drawSidebar(const Game& game, const InterfaceFont& type) {
     const bool canContinue = game.phase() == Phase::Cleared || game.phase() == Phase::Finished;
     const Label advance = game.phase() == Phase::Finished ? AgainAction : (lastLevel ? LastAction : NextAction);
     control(type, 504, type.get(MoveKey), MoveAction, canStep);
-    control(type, 541, "Space", WaitAction, canStep);
-    control(type, 578, "Tab", PlayAction, canReplay);
-    control(type, 615, "R", ResetAction, game.phase() != Phase::Finished);
-    control(type, 652, "Enter", advance, canContinue);
+    control(type, 536, "Space", WaitAction, canStep);
+    control(type, 568, "Tab", PlayAction, canReplay);
+    control(type, 600, "Z", UndoAction, game.canUndo());
+    control(type, 632, "R", ResetAction, game.phase() != Phase::Finished);
+    control(type, 664, "Enter", advance, canContinue);
 }
 
 void drawFinish(const InterfaceFont& type) {
@@ -416,6 +418,7 @@ void readControls(Game& game) {
             case KEY_RIGHT: case KEY_D: game.step(Move::Right); break;
             case KEY_SPACE: game.step(Move::Wait); break;
             case KEY_TAB: game.beginReplay(); break;
+            case KEY_Z: game.undo(); break;
             case KEY_R:
                 if (game.phase() != Phase::Finished) game.restart();
                 break;

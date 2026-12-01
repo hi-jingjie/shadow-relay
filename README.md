@@ -4,7 +4,7 @@
 
 ![第二关玩法演示：录下路线，影子踩住踏板开门，玩家走到出口](media/shadow-relay-level-2.gif)
 
-[下载 Windows 64 位试玩包（ZIP）](https://raw.githubusercontent.com/hi-jingjie/shadow-relay/main/playtest/ShadowRelay-v0.1.0-windows-x64.zip)，解压后双击 `ShadowRelay.exe`。试玩无需安装 VS Code 或编译器。
+[下载 v0.2.0 Windows 64 位试玩包（ZIP）](https://raw.githubusercontent.com/hi-jingjie/shadow-relay/main/playtest/ShadowRelay-v0.2.0-windows-x64.zip)，解压后双击 `ShadowRelay.exe`。试玩无需安装 VS Code 或编译器。
 
 第一关先按两次 `D`，然后按 `Tab` 回到起点。绕过墙壁走到绿色出口，按 `Enter` 进入下一关。后两关要让影子踩住踏板，在门打开时穿过去。
 
@@ -13,12 +13,15 @@
 | 方向键或 WASD | 走一格 |
 | 空格 | 等待一回合 |
 | Tab | 结束录制并开始重放 |
+| Z | 回放时撤销一步 |
 | R | 重开本关 |
 | Enter | 通关后继续 |
 
 每次移动、撞墙和等待都算一个回合。录制最多 16 回合。重放时，每回合影子先走，玩家再走。走完轨迹后，影子留在最后一格，所以可以继续压住按钮。
 
-想改玩法可以从 [`src/game.cpp`](src/game.cpp) 开始，三张地图和每回合的规则都在这里。[`src/main.cpp`](src/main.cpp) 用 raylib 处理界面和按键。[`tests/game_test.cpp`](tests/game_test.cpp) 验证三关都能按设计通关，也覆盖了开门时序和重开流程。
+回放时按 `Z`，玩家、影子、门和回放进度会退回上一回合。可以连续撤销，通关后按 `Enter` 前也能撤销最后一步。
+
+想改玩法可以从 [`src/game.cpp`](src/game.cpp) 开始，三张地图和每回合的规则都在这里。[`src/main.cpp`](src/main.cpp) 用 raylib 处理界面和按键。[`tests/game_test.cpp`](tests/game_test.cpp) 验证三关都能按设计通关，也覆盖了开门时序、撤销和重开流程。
 
 ## 从源码构建
 
