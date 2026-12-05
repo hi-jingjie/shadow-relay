@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_library(relay_rules src/game.cpp)
+add_library(relay_rules src/game.cpp src/progress.cpp src/editor.cpp)
 target_include_directories(relay_rules PUBLIC src)
 target_compile_features(relay_rules PUBLIC cxx_std_17)
 
@@ -14,6 +14,14 @@ if(BUILD_TESTING)
     add_executable(relay_rules_test tests/game_test.cpp)
     target_link_libraries(relay_rules_test PRIVATE relay_rules)
     add_test(NAME relay_rules COMMAND relay_rules_test)
+
+    add_executable(relay_progress_test tests/progress_test.cpp)
+    target_link_libraries(relay_progress_test PRIVATE relay_rules)
+    add_test(NAME relay_progress COMMAND relay_progress_test)
+
+    add_executable(relay_editor_test tests/editor_test.cpp)
+    target_link_libraries(relay_editor_test PRIVATE relay_rules)
+    add_test(NAME relay_editor COMMAND relay_editor_test)
 endif()
 
 include(FetchContent)

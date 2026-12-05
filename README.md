@@ -1,27 +1,36 @@
 # 影子接力 · Shadow Relay
 
-一个用 C++17 和 raylib 写的三关回合制解谜游戏。第一轮留下行动轨迹，第二轮让影子沿着你的轨迹走，同时操控现在的自己前往出口。
+一个用 C++17 和 raylib 写的五关回合制解谜游戏。先留下行动轨迹，再让影子沿着你的路线走，同时操控现在的自己前往出口。
 
 ![第二关玩法演示：录下路线，影子踩住踏板开门，玩家走到出口](media/shadow-relay-level-2.gif)
 
-[下载 v0.2.0 Windows 64 位试玩包（ZIP）](https://raw.githubusercontent.com/hi-jingjie/shadow-relay/main/playtest/ShadowRelay-v0.2.0-windows-x64.zip)，解压后双击 `ShadowRelay.exe`。试玩无需安装 VS Code 或编译器。
+[下载 v0.4.0 Windows 64 位试玩包（ZIP）](https://raw.githubusercontent.com/hi-jingjie/shadow-relay/main/playtest/ShadowRelay-v0.4.0-windows-x64.zip)，解压后双击 `ShadowRelay.exe`。试玩无需安装 VS Code 或编译器。
 
-第一关先按两次 `D`，然后按 `Tab` 回到起点。绕过墙壁走到绿色出口，按 `Enter` 进入下一关。后两关要让影子踩住踏板，在门打开时穿过去。
+第一关先按两次 `D`，然后按 `Tab` 回到起点。绕过墙壁走到绿色出口，按 `Enter` 进入下一关。后续关卡要利用影子的路线来开门。
 
 | 按键 | 操作 |
 | --- | --- |
 | 方向键或 WASD | 走一格 |
 | 空格 | 等待一回合 |
-| Tab | 结束录制并开始重放 |
-| Z | 回放时撤销一步 |
+| Tab | 完成当前轮录制，进入下一轮 |
+| Z | 撤销当前录制或回放的一回合 |
+| T | 保留录制，重试回放 |
+| H | 开关影子下一步提示 |
+| K | 逐条查看解谜提示，再按一次收起 |
 | R | 重开本关 |
 | Enter | 通关后继续 |
+| 1–5 | 选择已解锁的关卡，也可以点击顶部关卡按钮 |
+| V | 打开关卡编辑器 |
 
-每次移动、撞墙和等待都算一个回合。录制最多 16 回合。重放时，每回合影子先走，玩家再走。走完轨迹后，影子留在最后一格，所以可以继续压住按钮。
+每次移动、撞墙和等待都算一个回合。每轮最多录制 16 回合。回放时影子先走，玩家再走。影子走完轨迹后留在最后一格，可以继续踩住踏板。第五关要录两条路线，第三轮两个影子一起重放；B 门只有在 A 和 B 两块踏板同时被踩住时才会开。
 
-回放时按 `Z`，玩家、影子、门和回放进度会退回上一回合。可以连续撤销，通关后按 `Enter` 前也能撤销最后一步。
+按 `Z` 撤销当前轮的一回合。回放中按 `T` 回到起点，保留已录好的路线；按 `R` 重开本关并清除录制。到达出口后，只要还没按 `Enter`，也能撤销或重试。`H` 控制下一格标记，`K` 提供两条由浅入深的解谜提示。
 
-想改玩法可以从 [`src/game.cpp`](src/game.cpp) 开始，三张地图和每回合的规则都在这里。[`src/main.cpp`](src/main.cpp) 用 raylib 处理界面和按键。[`tests/game_test.cpp`](tests/game_test.cpp) 验证三关都能按设计通关，也覆盖了开门时序、撤销和重开流程。
+第四关的 C 门在踏板变空的那一回合和接下来的一回合还能穿过。到达出口会显示录制步数和回放步数，两项相加得出总步数。每关有步数挑战，部分关卡还要求当次回放不按 `T` 重试。最佳步数和解锁进度保存在本机的 `%LOCALAPPDATA%/ShadowRelay/progress.txt`。
+
+在编辑器里选择地块，左键放置，右键擦除。地图要有一个起点、一个出口，并为每种门配上同字母的踏板。点击「试玩」或按 `Enter` 可以试关，按 `Esc` 回到编辑状态。「保存」会把当前草稿写入本机的 `%LOCALAPPDATA%/ShadowRelay/custom-level.txt`，重启游戏后仍能载入。试玩自制地图不会改变战役成绩或解锁进度。
+
+五张地图和规则在 [`src/game.cpp`](src/game.cpp)，界面在 [`src/main.cpp`](src/main.cpp)，提示和挑战在 [`src/guides.hpp`](src/guides.hpp)。成绩和编辑器存档分别由 [`src/progress.cpp`](src/progress.cpp) 和 [`src/editor.cpp`](src/editor.cpp) 管理。
 
 ## 从源码构建
 
