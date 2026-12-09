@@ -12,6 +12,10 @@ namespace {
 
 namespace fs = std::filesystem;
 
+constexpr std::string_view sharePrefix = "SR1-";
+// Each index is a digit in an SR1 code and must stay stable.
+constexpr std::string_view shareTiles = "#.SEaAbBcC";
+
 fs::path createDraftDirectory(const fs::path& parent) {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto prefix = ".shadow-relay-editor-" + std::to_string(stamp) + "-";
@@ -55,6 +59,45 @@ void LevelEditor::reset() {
 
 LayoutIssue LevelEditor::issue() const {
     return validateLayout(layout_);
+}
+
+std::string LevelEditor::shareCode() const {
+    if (issue() != LayoutIssue::None) return {};
+
+    std::string code(sharePrefix);
+    code.reserve(sharePrefix.size() + columns * rows);
+    for (const auto& row : layout_) {
+        for (const char tile : row) {
+            const auto index = shareTiles.find(tile);
+            if (index == std::string_view::npos) return {};
+            code.push_back(static_cast<char>('0' + index));
+        }
+    }
+    return code;
+}
+
+bool LevelEditor::importShareCode(std::string_view code) {
+    constexpr std::string_view whitespace = " \t\r\n";
+    const auto start = code.find_first_not_of(whitespace);
+    if (start == std::string_view::npos) return false;
+    code = code.substr(start, code.find_last_not_of(whitespace) - start + 1);
+    if (code.size() != sharePrefix.size() + columns * rows || code.substr(0, sharePrefix.size()) != sharePrefix) {
+        return false;
+    }
+    code.remove_prefix(sharePrefix.size());
+
+    LevelLayout imported{};
+    for (auto& row : imported) {
+        for (char& tile : row) {
+            const char digit = code.front();
+            if (digit < '0' || digit > '9') return false;
+            tile = shareTiles[static_cast<std::size_t>(digit - '0')];
+            code.remove_prefix(1);
+        }
+    }
+    if (validateLayout(imported) != LayoutIssue::None) return false;
+    layout_ = imported;
+    return true;
 }
 
 LevelEditor LevelEditor::load(const fs::path& path) {

@@ -143,6 +143,35 @@ void checkMalformedFiles(const fs::path& path) {
     }
 }
 
+void checkSharing() {
+    LevelEditor author;
+    author.paint({0, 0}, 'S');
+    author.paint({1, 0}, 'E');
+    author.paint({2, 0}, 'a');
+    author.paint({3, 0}, 'A');
+    author.paint({4, 0}, 'b');
+    author.paint({5, 0}, 'B');
+    author.paint({6, 0}, 'c');
+    author.paint({7, 0}, 'C');
+    const auto code = author.shareCode();
+    expect(code.size() == 4 + columns * rows && code.substr(0, 4) == "SR1-",
+           "A playable layout should export a versioned one-line code");
+    if (code.size() != 4 + columns * rows) return;
+
+    LevelEditor recipient;
+    expect(recipient.importShareCode(" \t" + code + "\r\n") && recipient.layout() == author.layout(),
+           "An imported code should recreate every tile even if surrounded by whitespace");
+    const auto before = recipient.layout();
+    for (const auto& invalid : {std::string(), "SR2-" + code.substr(4), code.substr(0, code.size() - 1),
+                                code + "0", "SR1-?" + code.substr(5), "SR1-1" + code.substr(5)}) {
+        expect(!recipient.importShareCode(invalid) && recipient.layout() == before,
+               "An invalid, truncated, or unplayable share code must leave the current draft intact");
+    }
+
+    author.paint({0, 0}, '.');
+    expect(author.shareCode().empty(), "An unfinished draft should still save locally but cannot be shared");
+}
+
 }  // namespace
 
 int main() {
@@ -154,6 +183,7 @@ int main() {
     checkLayoutValidation();
     checkPersistence(temp.path / "slot" / "custom-level.txt");
     checkMalformedFiles(temp.path / "malformed.txt");
+    checkSharing();
 
     if (failures != 0) return EXIT_FAILURE;
     std::cout << "Custom level editing and draft storage passed.\n";

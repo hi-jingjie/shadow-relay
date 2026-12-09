@@ -64,6 +64,8 @@ enum Label {
     TargetTurns, TargetNoRetry, TargetMet, TargetMissed, TargetBest, EditorTitle,
     EditorBack, EditorTiles, EditorPaint, EditorTileTypes, EditorPlay, EditorSave, EditorReset,
     EditorReady, EditorInvalid, EditorStart, EditorExit, EditorPair, EditorSaved, EditorSaveFailed,
+    EditorCopy, EditorPaste, EditorCopied, EditorCopyBlocked, EditorCopyFailed,
+    EditorImported, EditorImportFailed,
     CustomTitle, CustomIntro, CustomReplay, CustomDone, DoubleGateRule, OpenEditorAction,
     BackToEditorAction, LabelCount
 };
@@ -168,6 +170,13 @@ constexpr std::array<Text, LabelCount> labels{{
     {u8"踏板与对应的门须成对出现", "Each plate needs its matching gate"},
     {u8"地图已保存", "Level saved"},
     {u8"地图未保存", "Level could not be saved"},
+    {u8"复制地图码", "Copy map code"},
+    {u8"粘贴地图码", "Paste map code"},
+    {u8"地图码已复制", "Map code copied"},
+    {u8"请补齐布局后再复制", "Finish the layout before copying"},
+    {u8"复制失败，请重试", "Copy failed. Please try again."},
+    {u8"地图已导入，可试玩或保存", "Map imported. Test or save it."},
+    {u8"地图码无效，草稿已保留", "Invalid code. Draft kept."},
     {u8"自制关卡试跑", "Custom level test"},
     {u8"录制路线，再按 Tab 回放。", "Record a route, then press Tab."},
     {u8"利用影子穿过门，抵达出口。", "Use the shadow to reach the exit."},
@@ -684,12 +693,14 @@ void drawFinish(const InterfaceFont& type) {
     type.center(type.get(FinishedHint), 374, 395, 19, mutedInk);
 }
 
-enum class EditorNotice { None, Saved, SaveFailed };
+enum class EditorNotice { None, Saved, SaveFailed, Copied, CopyBlocked, CopyFailed, Imported, ImportFailed };
 
 constexpr std::array<char, 10> editorTiles{'#', '.', 'S', 'E', 'a', 'A', 'b', 'B', 'c', 'C'};
-constexpr Rectangle testButton{754, 463, 272, 42};
-constexpr Rectangle saveButton{754, 515, 272, 42};
-constexpr Rectangle resetButton{754, 567, 272, 42};
+constexpr Rectangle testButton{754, 452, 272, 40};
+constexpr Rectangle saveButton{754, 502, 131, 40};
+constexpr Rectangle resetButton{895, 502, 131, 40};
+constexpr Rectangle copyButton{754, 552, 131, 40};
+constexpr Rectangle pasteButton{895, 552, 131, 40};
 
 constexpr Rectangle paletteButton(std::size_t index) {
     return {754 + static_cast<float>(index % 5) * 55, 228 + static_cast<float>(index / 5) * 78, 50, 70};
@@ -752,12 +763,23 @@ void drawEditor(const relay::LevelEditor& editor, const InterfaceFont& type, cha
     drawButton(type, testButton, EditorPlay, mint, valid);
     drawButton(type, saveButton, EditorSave, ink);
     drawButton(type, resetButton, EditorReset, mutedInk);
-    type.drawFitted(type.get(editorIssueLabel(issue)), 754, 631, 16, 272, valid ? mutedInk : gold);
-    if (notice == EditorNotice::Saved) {
-        type.draw(EditorSaved, 754, 656, 16, green);
-    } else if (notice == EditorNotice::SaveFailed) {
-        type.draw(EditorSaveFailed, 754, 656, 16, gold);
+    drawButton(type, copyButton, EditorCopy, ink, valid);
+    drawButton(type, pasteButton, EditorPaste, ink);
+    type.drawFitted(type.get(editorIssueLabel(issue)), 754, 622, 16, 272, valid ? mutedInk : gold);
+
+    Label message = EditorSaved;
+    Color color = gold;
+    switch (notice) {
+        case EditorNotice::None: return;
+        case EditorNotice::Saved: message = EditorSaved; color = green; break;
+        case EditorNotice::SaveFailed: message = EditorSaveFailed; break;
+        case EditorNotice::Copied: message = EditorCopied; color = green; break;
+        case EditorNotice::CopyBlocked: message = EditorCopyBlocked; break;
+        case EditorNotice::CopyFailed: message = EditorCopyFailed; break;
+        case EditorNotice::Imported: message = EditorImported; color = green; break;
+        case EditorNotice::ImportFailed: message = EditorImportFailed; break;
     }
+    type.drawFitted(type.get(message), 754, 650, 16, 272, color);
 }
 
 Rectangle canvasViewport() {
@@ -856,16 +878,24 @@ bool readEditorControls(relay::LevelEditor& editor, char& brush, EditorNotice& n
                         std::optional<Game>& testGame) {
     bool play = false;
     bool save = false;
+    bool copy = false;
+    bool paste = false;
     for (int key = GetKeyPressed(); key != 0; key = GetKeyPressed()) {
         if (key == KEY_ESCAPE) return true;
         if (key == KEY_ENTER || key == KEY_KP_ENTER) play = true;
-        if (key == KEY_S && (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL))) save = true;
+        if (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)) {
+            if (key == KEY_S) save = true;
+            if (key == KEY_C) copy = true;
+            if (key == KEY_V) paste = true;
+        }
     }
 
     if (mouse && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         if (CheckCollisionPointRec(*mouse, backButton)) return true;
         play = play || CheckCollisionPointRec(*mouse, testButton);
         save = save || CheckCollisionPointRec(*mouse, saveButton);
+        copy = copy || CheckCollisionPointRec(*mouse, copyButton);
+        paste = paste || CheckCollisionPointRec(*mouse, pasteButton);
         if (CheckCollisionPointRec(*mouse, resetButton)) {
             editor.reset();
             notice = EditorNotice::None;
@@ -887,6 +917,20 @@ bool readEditorControls(relay::LevelEditor& editor, char& brush, EditorNotice& n
                 editor.paint(*cell, tile);
                 notice = EditorNotice::None;
             }
+        }
+    }
+    if (paste) {
+        const char* clipboard = GetClipboardText();
+        notice = clipboard && editor.importShareCode(clipboard) ? EditorNotice::Imported : EditorNotice::ImportFailed;
+    }
+    if (copy) {
+        const auto code = editor.shareCode();
+        if (code.empty()) {
+            notice = EditorNotice::CopyBlocked;
+        } else {
+            SetClipboardText(code.c_str());
+            const char* clipboard = GetClipboardText();
+            notice = clipboard && code == clipboard ? EditorNotice::Copied : EditorNotice::CopyFailed;
         }
     }
     if (save) notice = editor.save(editorPath) ? EditorNotice::Saved : EditorNotice::SaveFailed;
