@@ -25,10 +25,11 @@ using relay::Phase;
 using relay::Position;
 
 constexpr int screenWidth = 1088;
-constexpr int screenHeight = 736;
+constexpr int screenHeight = 768;
+constexpr int boardShift = 24;
 constexpr int cellSize = 48;
 constexpr int boardX = 62;
-constexpr int boardY = 161;
+constexpr int boardY = 161 + boardShift;
 
 constexpr Color background{13, 20, 31, 255};
 constexpr Color panel{21, 30, 44, 255};
@@ -67,7 +68,9 @@ enum Label {
     EditorCopy, EditorPaste, EditorCopied, EditorCopyBlocked, EditorCopyFailed,
     EditorImported, EditorImportFailed,
     CustomTitle, CustomIntro, CustomReplay, CustomDone, DoubleGateRule, OpenEditorAction,
-    BackToEditorAction, LabelCount
+    BackToEditorAction, RecordFirstMove, BeginReplayButton, NextRecordingButton,
+    ShowControls, HideControls, EditorUndo, EditorRedo, EditorUndone, EditorRedone,
+    RetryResult, NextResult, FinishResult, AgainResult, LabelCount
 };
 
 constexpr std::array<Text, LabelCount> labels{{
@@ -184,6 +187,19 @@ constexpr std::array<Text, LabelCount> labels{{
     {u8"B 门需要同时踩住 A 和 B。", "Gate B needs both A and B held."},
     {u8"V  关卡编辑器", "V  Level editor"},
     {u8"返回编辑器", "Back to editor"},
+    {u8"用方向键或 WASD 录下第一步", "Record your first move with arrows or WASD"},
+    {u8"Tab  开始回放", "Tab  Start replay"},
+    {u8"Tab  录第二条路线", "Tab  Record route two"},
+    {u8"F1  操作说明", "F1  Controls"},
+    {u8"F1  返回棋盘", "F1  Back to game"},
+    {u8"撤销 Ctrl+Z", "Undo Ctrl+Z"},
+    {u8"重做 Ctrl+Y", "Redo Ctrl+Y"},
+    {u8"已撤销编辑", "Edit undone"},
+    {u8"已重做编辑", "Edit redone"},
+    {u8"T  重试回放", "T  Retry replay"},
+    {u8"Enter  下一关", "Enter  Next level"},
+    {u8"Enter  查看通关结果", "Enter  Finish campaign"},
+    {u8"Enter  再玩一次", "Enter  Play again"},
 }};
 
 constexpr std::array<Label, relay::levelCount> levelNames{LevelOne, LevelTwo, LevelThree, LevelFour, LevelFive};
@@ -323,7 +339,7 @@ void drawGate(const InterfaceFont& type, Vector2 at, float size, char letter, bo
 }
 
 void drawBoardFrame() {
-    roundedBox({40, 144, 668, 466}, 0.065f, panel, panelEdge);
+    roundedBox({40, 144 + boardShift, 668, 466}, 0.065f, panel, panelEdge);
     DrawRectangle(boardX - 3, boardY - 3, relay::columns * cellSize + 6,
                   relay::rows * cellSize + 6, well);
 }
@@ -371,13 +387,46 @@ void drawTrace(const std::vector<Position>& trace, float offset, Color color) {
     }
 }
 
-void drawBoard(const Game& game, const InterfaceFont& type, bool showShadowHint) {
+struct GateFeedback {
+    struct State {
+        std::array<bool, 3> plate{};
+        std::array<bool, 3> gate{};
+    };
+
+    static constexpr double duration = 0.46;
+    std::array<double, 3> plateUntil{};
+    std::array<double, 3> gateUntil{};
+
+    static State snapshot(const Game& game) {
+        State state;
+        for (std::size_t index = 0; index < state.gate.size(); ++index) {
+            const auto letter = static_cast<char>('A' + index);
+            state.plate[index] = game.platePressed(letter);
+            state.gate[index] = game.gateOpen(letter);
+        }
+        return state;
+    }
+
+    void observe(const State& before, const Game& after, double now) {
+        for (std::size_t index = 0; index < gateUntil.size(); ++index) {
+            const auto gate = static_cast<char>('A' + index);
+            const bool opened = !before.gate[index] && after.gateOpen(gate);
+            if (opened) gateUntil[index] = now + duration;
+            if (after.platePressed(gate) && (opened || !before.plate[index])) {
+                plateUntil[index] = now + duration;
+            }
+        }
+    }
+};
+
+void drawBoard(const Game& game, const InterfaceFont& type, bool showShadowHint, const GateFeedback& feedback) {
     drawBoardFrame();
     const bool activeShadow = game.phase() != Phase::Recording;
     const bool firstShadow = game.showingFirstShadow();
     const auto playerPosition = game.player();
     const auto activeShadowPosition = game.shadow();
     const auto firstShadowPosition = game.firstShadow();
+    const double now = GetTime();
     for (int y = 0; y < relay::rows; ++y) {
         for (int x = 0; x < relay::columns; ++x) {
             const Position position{x, y};
@@ -387,7 +436,20 @@ void drawBoard(const Game& game, const InterfaceFont& type, bool showShadowHint)
                                   (activeShadow && position == activeShadowPosition) ||
                                   (firstShadow && position == firstShadowPosition));
             const bool open = tile >= 'A' && tile <= 'C' && game.gateOpen(tile);
-            drawTile(type, cellCenter(position), tile, pressed, open);
+            const Vector2 at = cellCenter(position);
+            drawTile(type, at, tile, pressed, open);
+            const double pulse = pressed ? feedback.plateUntil[tile - 'a'] : (open ? feedback.gateUntil[tile - 'A'] : 0.0);
+            if (pulse > now) {
+                const float strength = static_cast<float>((pulse - now) / GateFeedback::duration);
+                const Color color = pressed ? gateAccent(static_cast<char>(tile - 'a' + 'A')) : green;
+                DrawRectangleLinesEx({at.x - 22, at.y - 22, 44, 44}, 3, Fade(color, strength));
+            }
+            if (tile == 'C' && open && game.delayedGateTurns() > 0) {
+                char remaining[12];
+                std::snprintf(remaining, sizeof(remaining), "%d", game.delayedGateTurns());
+                DrawCircleV({at.x + 15, at.y - 15}, 9, coral);
+                type.center(remaining, at.x + 15, at.y - 22, 14, well);
+            }
         }
     }
 
@@ -414,11 +476,48 @@ constexpr Rectangle levelButton(std::size_t index) {
 
 constexpr Rectangle openEditorButton{921, 23, 126, 26};
 constexpr Rectangle backButton{889, 57, 158, 49};
+constexpr Rectangle phaseButton{499, 135, 199, 28};
+constexpr Rectangle controlsButton{754, 650, 272, 38};
+constexpr Rectangle nextResultButton{754, 329, 272, 42};
+constexpr Rectangle retryResultButton{754, 383, 272, 42};
+
+struct PlayUi {
+    GateFeedback feedback;
+    bool controlsOpen = false;
+};
 
 void drawButton(const InterfaceFont& type, Rectangle box, Label label, Color accent, bool active = true) {
     const Color color = active ? accent : disabledInk;
     roundedBox(box, 0.27f, active ? Fade(color, 0.10f) : well, active ? Fade(color, 0.55f) : panelEdge);
     type.center(type.get(label), box.x + box.width / 2, box.y + (box.height - 16) / 2, 16, color);
+}
+
+bool canCommitRecording(const Game& game) {
+    return game.phase() == Phase::Recording && game.recordedTurns() > 0;
+}
+
+void drawPhaseStrip(const Game& game, const InterfaceFont& type) {
+    Label stage = Recording;
+    Color accent = mint;
+    if (game.phase() == Phase::Recording && game.doubleShadowLevel()) {
+        stage = game.recordingSecondShadow() ? RoundTwo : RoundOne;
+        accent = game.recordingSecondShadow() ? lavender : sky;
+    } else if (game.phase() == Phase::Replaying) {
+        stage = game.doubleShadowLevel() ? BothShadows : Replaying;
+        accent = lavender;
+    } else if (game.phase() == Phase::Cleared || game.phase() == Phase::Finished) {
+        stage = game.phase() == Phase::Cleared ? Cleared : Finished;
+        accent = green;
+    }
+    roundedBox({40, 132, 668, 34}, 0.30f, panel, Fade(accent, 0.48f));
+    DrawCircle(56, 149, 4, accent);
+    type.draw(stage, 69, 139, 18, accent);
+    if (canCommitRecording(game)) {
+        const bool firstOfTwo = game.doubleShadowLevel() && !game.recordingSecondShadow();
+        drawButton(type, phaseButton, firstOfTwo ? NextRecordingButton : BeginReplayButton, accent);
+    } else if (game.phase() == Phase::Recording) {
+        type.drawFitted(type.get(RecordFirstMove), 291, 141, 16, 400, mutedInk);
+    }
 }
 
 void drawTitle(const InterfaceFont& type, Label label) {
@@ -488,7 +587,7 @@ void drawTraceSlots(const Game& game, const InterfaceFont& type, const std::vect
 }
 
 void drawTimeline(const Game& game, const InterfaceFont& type) {
-    roundedBox({40, 624, 668, 73}, 0.20f, panel, panelEdge);
+    roundedBox({40, 624 + boardShift, 668, 73}, 0.20f, panel, panelEdge);
     const bool recording = game.phase() == Phase::Recording;
     const bool twoLanes = game.showingFirstShadow();
     const std::size_t count = game.recordedTurns();
@@ -498,32 +597,32 @@ void drawTimeline(const Game& game, const InterfaceFont& type) {
     std::snprintf(turns, sizeof(turns), "%zu / %zu", recording ? count : progress,
                   recording ? relay::recordingLimit : count);
     const Label heading = recording ? Trace : Progress;
-    type.draw(heading, 58, 632, 17, mutedInk);
+    type.draw(heading, 58, 632 + boardShift, 17, mutedInk);
     if (!twoLanes && !recording && progress == count) {
-        type.draw(ShadowStopped, 72 + type.width(type.get(heading), 17), 632, 16, lavender);
+        type.draw(ShadowStopped, 72 + type.width(type.get(heading), 17), 632 + boardShift, 16, lavender);
     }
-    type.draw(turns, 689 - type.width(turns, 17), 632, 17, ink);
+    type.draw(turns, 689 - type.width(turns, 17), 632 + boardShift, 17, ink);
 
     if (twoLanes) {
-        type.draw("1", 59, 654, 13, sky);
-        type.draw("2", 59, 674, 13, lavender);
-        drawTraceSlots(game, type, game.firstRecording(), firstProgress, false, sky, 652, true);
-        drawTraceSlots(game, type, game.recording(), progress, recording, lavender, 672, true);
+        type.draw("1", 59, 654 + boardShift, 13, sky);
+        type.draw("2", 59, 674 + boardShift, 13, lavender);
+        drawTraceSlots(game, type, game.firstRecording(), firstProgress, false, sky, 652 + boardShift, true);
+        drawTraceSlots(game, type, game.recording(), progress, recording, lavender, 672 + boardShift, true);
     } else {
         const Color color = game.doubleShadowLevel() ? sky : (recording ? mint : lavender);
-        drawTraceSlots(game, type, game.recording(), progress, recording, color, 659, false);
+        drawTraceSlots(game, type, game.recording(), progress, recording, color, 659 + boardShift, false);
     }
 }
 
 void drawGuide(const Game& game, const InterfaceFont& type, int hintIndex) {
     if (hintIndex < 0 || game.isCustomLevel() || game.phase() == Phase::Finished) return;
     const relay::HintText hint = relay::hintText(game.levelIndex(), hintIndex);
-    roundedBox({40, 703, 668, 26}, 0.34f, panel, Fade(gold, 0.48f));
+    roundedBox({40, 703 + boardShift, 668, 26}, 0.34f, panel, Fade(gold, 0.48f));
     char stage[40];
     std::snprintf(stage, sizeof(stage), type.get(GuideStep), hintIndex + 1, relay::hintCount);
-    type.draw(stage, 58, 708, 15, gold);
+    type.draw(stage, 58, 708 + boardShift, 15, gold);
     const float textX = 72 + type.width(stage, 15);
-    type.drawFitted(type.chinese ? hint.chinese : hint.english, textX, 708, 15, 690 - textX, ink);
+    type.drawFitted(type.chinese ? hint.chinese : hint.english, textX, 708 + boardShift, 15, 690 - textX, ink);
 }
 
 void control(const InterfaceFont& type, float y, const char* key, Label action, bool active) {
@@ -538,18 +637,17 @@ relay::Score currentScore(const Game& game) {
     return {game.totalRecordedTurns(), game.replayTurn()};
 }
 
-void drawRunScore(const Game& game, const InterfaceFont& type, const relay::Progress& progress, Label help) {
+void drawRunScore(const Game& game, const InterfaceFont& type, const relay::Progress& progress) {
     const relay::Score score = currentScore(game);
     char text[128];
     std::snprintf(text, sizeof(text), type.get(RunScore), score.recorded, score.replayed, score.total());
-    type.draw(Results, 754, 207, 22, ink);
-    type.drawFitted(text, 754, 235, 16, 270, ink);
+    type.draw(Results, 754, 181, 25, ink);
+    type.drawFitted(text, 754, 220, 17, 270, ink);
     if (!game.isCustomLevel() && progress.best(game.levelIndex())) {
         const auto& best = progress.best(game.levelIndex());
         std::snprintf(text, sizeof(text), type.get(BestScore), best->total());
-        type.drawFitted(text, 754, 256, 16, 270, green);
+        type.drawFitted(text, 754, 252, 17, 270, green);
     }
-    type.draw(help, 754, 278, 15, mutedInk);
 }
 
 void drawDelayStatus(const Game& game, const InterfaceFont& type) {
@@ -586,56 +684,62 @@ bool canRetryReplay(const Game& game) {
     return (game.phase() == Phase::Replaying || game.phase() == Phase::Cleared) && game.canUndo();
 }
 
+void drawControlsList(const Game& game, const InterfaceFont& type, bool showShadowHint) {
+    type.draw(Controls, 754, 171, 25, ink);
+    control(type, 222, type.get(MoveKey), MoveAction, true);
+    control(type, 256, "Space", WaitAction, true);
+    control(type, 290, "Tab", game.doubleShadowLevel() && !game.showingFirstShadow() ? CommitFirst : PlayAction, true);
+    control(type, 324, "Z", UndoAction, true);
+    control(type, 358, "T", RetryAction, true);
+    control(type, 392, "H", showShadowHint ? HintOn : HintOff, true);
+    control(type, 426, "R", ResetAction, true);
+    if (game.isCustomLevel()) {
+        control(type, 460, "Esc", BackToEditorAction, true);
+    } else {
+        control(type, 460, "K", OpenGuide, true);
+        control(type, 494, "Enter", NextAction, true);
+        control(type, 528, "1-5", Levels, true);
+        control(type, 562, "V", EditorTitle, true);
+    }
+}
+
 void drawSidebar(const Game& game, const InterfaceFont& type, const relay::Progress& progress,
-                 bool showShadowHint, int hintIndex = -1) {
-    roundedBox({732, 144, 316, 563}, 0.095f, panel, panelEdge);
+                 bool showShadowHint, int hintIndex, bool controlsOpen) {
+    roundedBox({732, 144, 316, 577}, 0.095f, panel, panelEdge);
+    drawButton(type, controlsButton, controlsOpen ? HideControls : ShowControls, mutedInk);
+    if (controlsOpen) {
+        drawControlsList(game, type, showShadowHint);
+        return;
+    }
+
     const bool custom = game.isCustomLevel();
     const bool doubleStage = game.doubleShadowLevel();
     const bool lastLevel = game.levelIndex() + 1 == relay::levelCount;
     const bool delayedStage = !custom && levelNames[game.levelIndex()] == LevelFour;
-    Label state = Recording;
-    Label help = custom ? CustomIntro : recordHints[game.levelIndex()];
-    Color status = mint;
-    switch (game.phase()) {
-        case Phase::Recording:
-            if (doubleStage) {
-                state = game.recordingSecondShadow() ? RoundTwo : RoundOne;
-                help = game.recordingSecondShadow() ? IntroSecond : IntroFive;
-                if (!game.recordingSecondShadow()) status = sky;
-            }
-            break;
-        case Phase::Replaying:
-            state = doubleStage ? BothShadows : Replaying;
-            help = custom ? CustomReplay : replayHints[game.levelIndex()];
-            status = lavender;
-            break;
-        case Phase::Cleared:
-            state = Cleared;
-            help = custom ? CustomDone : (lastLevel ? FinalHint : NextHint);
-            status = green;
-            break;
-        case Phase::Finished:
-            state = Finished;
-            help = FinishedHint;
-            status = green;
-            break;
+    if (game.phase() == Phase::Cleared) {
+        roundedBox({744, 160, 292, 278}, 0.08f, Fade(green, 0.06f), Fade(green, 0.38f));
+        drawRunScore(game, type, progress);
+        if (!custom) drawChallenge(game, type, progress);
+        drawButton(type, nextResultButton, custom ? BackToEditorAction : (lastLevel ? FinishResult : NextResult), mint);
+        drawButton(type, retryResultButton, RetryResult, lavender, canRetryReplay(game));
+        return;
+    }
+    if (game.phase() == Phase::Finished) {
+        drawButton(type, nextResultButton, AgainResult, mint);
+        return;
     }
 
-    roundedBox({754, 166, type.width(type.get(state), 16) + 39, 31},
-               0.70f, Fade(status, 0.10f), Fade(status, 0.45f));
-    DrawCircle(768, 181, 3.4f, status);
-    type.draw(state, 781, 172, 16, status);
-    if (game.phase() == Phase::Cleared) {
-        drawRunScore(game, type, progress, help);
-    } else {
-        type.draw(Objective, 754, 207, 22, ink);
-        type.drawFitted(type.get(help), 754, 235, 17, 270, mutedInk);
-        if (delayedStage && game.phase() != Phase::Finished) drawDelayStatus(game, type);
-        if (doubleStage && game.phase() != Phase::Finished) {
-            type.drawFitted(type.get(DoubleGateRule), 754, 279, 15, 270, sky);
-        }
+    Label help = custom ? CustomIntro : recordHints[game.levelIndex()];
+    if (game.phase() == Phase::Replaying) {
+        help = custom ? CustomReplay : replayHints[game.levelIndex()];
+    } else if (doubleStage) {
+        help = game.recordingSecondShadow() ? IntroSecond : IntroFive;
     }
-    if (!custom && game.phase() != Phase::Finished) drawChallenge(game, type, progress);
+    type.draw(Objective, 754, 171, 23, ink);
+    type.drawFitted(type.get(help), 754, 208, 17, 270, mutedInk);
+    if (delayedStage) drawDelayStatus(game, type);
+    if (doubleStage) type.drawFitted(type.get(DoubleGateRule), 754, 276, 15, 270, sky);
+    if (!custom) drawChallenge(game, type, progress);
 
     DrawLine(754, 327, 1026, 327, panelEdge);
     type.draw(Legend, 754, 337, 20, ink);
@@ -661,39 +765,35 @@ void drawSidebar(const Game& game, const InterfaceFont& type, const relay::Progr
     type.draw(OpenGate, 922, 420, 16, mutedInk);
 
     DrawLine(754, 447, 1026, 447, panelEdge);
-    type.draw(Controls, 754, 455, 20, ink);
-    const bool canStep = game.phase() == Phase::Replaying ||
-                         (game.phase() == Phase::Recording && game.recordedTurns() < relay::recordingLimit);
-    const bool canReplay = game.phase() == Phase::Recording && game.recordedTurns() > 0;
-    const bool canContinue = game.phase() == Phase::Cleared || game.phase() == Phase::Finished;
-    const Label advance = game.phase() == Phase::Finished ? AgainAction : (lastLevel ? LastAction : NextAction);
-    const Label tabAction = doubleStage && !game.showingFirstShadow() ? CommitFirst : PlayAction;
-    control(type, 482, type.get(MoveKey), MoveAction, canStep);
-    control(type, 506, "Space", WaitAction, canStep);
-    control(type, 530, "Tab", tabAction, canReplay);
-    control(type, 554, "Z", UndoAction, game.canUndo());
-    control(type, 578, "T", RetryAction, canRetryReplay(game));
-    control(type, 602, "H", showShadowHint ? HintOn : HintOff, true);
-    if (custom) {
-        control(type, 626, "R", ResetAction, true);
-        control(type, 650, "Esc", BackToEditorAction, true);
-    } else {
-        const Label hintAction = hintIndex < 0 ? OpenGuide : (hintIndex + 1 < relay::hintCount ? MoreGuide : CloseGuide);
-        control(type, 626, "K", hintAction, game.phase() != Phase::Finished);
-        control(type, 650, "R", ResetAction, game.phase() != Phase::Finished);
-        control(type, 674, "Enter", advance, canContinue);
+    type.draw(Controls, 754, 458, 20, ink);
+    float y = 490;
+    if (game.phase() == Phase::Replaying || game.recordedTurns() < relay::recordingLimit) {
+        control(type, y, type.get(MoveKey), MoveAction, true);
+        control(type, y + 30, "Space", WaitAction, true);
+        y += 60;
+    }
+    if (game.canUndo()) {
+        control(type, y, "Z", UndoAction, true);
+        y += 30;
+    }
+    if (canRetryReplay(game)) {
+        control(type, y, "T", RetryAction, true);
+        y += 30;
+    }
+    if (!custom && hintIndex >= 0) {
+        control(type, y, "K", hintIndex + 1 < relay::hintCount ? MoreGuide : CloseGuide, true);
     }
 }
 
 void drawFinish(const InterfaceFont& type) {
-    DrawRectangle(58, 157, 632, 440, Fade(well, 0.85f));
+    DrawRectangle(58, 157 + boardShift, 632, 440, Fade(well, 0.85f));
     roundedBox({116, 269, 516, 193}, 0.17f, panel, Fade(mint, 0.65f));
     drawExit({374, 308}, 13);
     type.center(type.get(Finished), 374, 337, 35, ink);
     type.center(type.get(FinishedHint), 374, 395, 19, mutedInk);
 }
 
-enum class EditorNotice { None, Saved, SaveFailed, Copied, CopyBlocked, CopyFailed, Imported, ImportFailed };
+enum class EditorNotice { None, Saved, SaveFailed, Copied, CopyBlocked, CopyFailed, Imported, ImportFailed, Undone, Redone };
 
 constexpr std::array<char, 10> editorTiles{'#', '.', 'S', 'E', 'a', 'A', 'b', 'B', 'c', 'C'};
 constexpr Rectangle testButton{754, 452, 272, 40};
@@ -701,6 +801,8 @@ constexpr Rectangle saveButton{754, 502, 131, 40};
 constexpr Rectangle resetButton{895, 502, 131, 40};
 constexpr Rectangle copyButton{754, 552, 131, 40};
 constexpr Rectangle pasteButton{895, 552, 131, 40};
+constexpr Rectangle undoButton{754, 602, 131, 39};
+constexpr Rectangle redoButton{895, 602, 131, 39};
 
 constexpr Rectangle paletteButton(std::size_t index) {
     return {754 + static_cast<float>(index % 5) * 55, 228 + static_cast<float>(index / 5) * 78, 50, 70};
@@ -765,7 +867,9 @@ void drawEditor(const relay::LevelEditor& editor, const InterfaceFont& type, cha
     drawButton(type, resetButton, EditorReset, mutedInk);
     drawButton(type, copyButton, EditorCopy, ink, valid);
     drawButton(type, pasteButton, EditorPaste, ink);
-    type.drawFitted(type.get(editorIssueLabel(issue)), 754, 622, 16, 272, valid ? mutedInk : gold);
+    drawButton(type, undoButton, EditorUndo, ink, editor.canUndo());
+    drawButton(type, redoButton, EditorRedo, ink, editor.canRedo());
+    type.drawFitted(type.get(editorIssueLabel(issue)), 754, 654, 16, 272, valid ? mutedInk : gold);
 
     Label message = EditorSaved;
     Color color = gold;
@@ -778,8 +882,10 @@ void drawEditor(const relay::LevelEditor& editor, const InterfaceFont& type, cha
         case EditorNotice::CopyFailed: message = EditorCopyFailed; break;
         case EditorNotice::Imported: message = EditorImported; color = green; break;
         case EditorNotice::ImportFailed: message = EditorImportFailed; break;
+        case EditorNotice::Undone: message = EditorUndone; color = green; break;
+        case EditorNotice::Redone: message = EditorRedone; color = green; break;
     }
-    type.drawFitted(type.get(message), 754, 650, 16, 272, color);
+    type.drawFitted(type.get(message), 754, 679, 16, 272, color);
 }
 
 Rectangle canvasViewport() {
@@ -805,22 +911,27 @@ void selectUnlockedLevel(Game& game, const relay::Progress& progress, std::size_
 }
 
 bool readControls(Game& game, relay::Progress& progress, const std::filesystem::path& progressPath,
-                  bool& showShadowHint, std::optional<Vector2> mouse, bool& progressSaved, int& hintIndex) {
+                  bool& showShadowHint, std::optional<Vector2> mouse, bool& progressSaved, int& hintIndex,
+                  PlayUi& ui) {
     const bool custom = game.isCustomLevel();
     // Each press is one turn. Holding a key will not accidentally fill the recording.
     for (int key = GetKeyPressed(); key != 0; key = GetKeyPressed()) {
         const bool wasCleared = game.phase() == Phase::Cleared;
+        const auto before = GateFeedback::snapshot(game);
+        const auto previousLevel = game.levelIndex();
+        bool resetFeedback = false;
         switch (key) {
             case KEY_UP: case KEY_W: game.step(Move::Up); break;
             case KEY_DOWN: case KEY_S: game.step(Move::Down); break;
             case KEY_LEFT: case KEY_A: game.step(Move::Left); break;
             case KEY_RIGHT: case KEY_D: game.step(Move::Right); break;
             case KEY_SPACE: game.step(Move::Wait); break;
-            case KEY_TAB: game.beginReplay(); break;
+            case KEY_TAB: resetFeedback = game.beginReplay(); break;
             case KEY_Z: game.undo(); break;
             case KEY_T:
-                if (canRetryReplay(game)) game.retryReplay();
+                if (canRetryReplay(game)) resetFeedback = game.retryReplay();
                 break;
+            case KEY_F1: ui.controlsOpen = !ui.controlsOpen; break;
             case KEY_H: showShadowHint = !showShadowHint; break;
             case KEY_K:
                 if (!custom && game.phase() != Phase::Finished) {
@@ -830,12 +941,14 @@ bool readControls(Game& game, relay::Progress& progress, const std::filesystem::
             case KEY_R:
                 if (game.phase() != Phase::Finished) {
                     game.restart();
+                    resetFeedback = true;
                     if (!custom) hintIndex = -1;
                 }
                 break;
             case KEY_ENTER:
                 if (!custom && (wasCleared || game.phase() == Phase::Finished)) {
                     game.advance();
+                    resetFeedback = true;
                     hintIndex = -1;
                 }
                 break;
@@ -848,12 +961,18 @@ bool readControls(Game& game, relay::Progress& progress, const std::filesystem::
             default:
                 if (custom) break;
                 if (key >= KEY_ONE && key < KEY_ONE + static_cast<int>(relay::levelCount)) {
-                    selectUnlockedLevel(game, progress, static_cast<std::size_t>(key - KEY_ONE), hintIndex);
+                    const auto level = static_cast<std::size_t>(key - KEY_ONE);
+                    selectUnlockedLevel(game, progress, level, hintIndex);
+                    resetFeedback = progress.unlocked(level);
                 } else if (key >= KEY_KP_1 && key < KEY_KP_1 + static_cast<int>(relay::levelCount)) {
-                    selectUnlockedLevel(game, progress, static_cast<std::size_t>(key - KEY_KP_1), hintIndex);
+                    const auto level = static_cast<std::size_t>(key - KEY_KP_1);
+                    selectUnlockedLevel(game, progress, level, hintIndex);
+                    resetFeedback = progress.unlocked(level);
                 }
                 break;
         }
+        if (resetFeedback || game.levelIndex() != previousLevel) ui.feedback = {};
+        else ui.feedback.observe(before, game, GetTime());
         if (!custom && !wasCleared && game.phase() == Phase::Cleared) {
             progress.recordClear(game.levelIndex(), currentScore(game));
             progressSaved = progress.save(progressPath);
@@ -862,11 +981,27 @@ bool readControls(Game& game, relay::Progress& progress, const std::filesystem::
     }
 
     if (!mouse || !IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) return false;
+    if (CheckCollisionPointRec(*mouse, controlsButton)) ui.controlsOpen = !ui.controlsOpen;
+    if (CheckCollisionPointRec(*mouse, phaseButton) && canCommitRecording(game)) {
+        game.beginReplay();
+        ui.feedback = {};
+    }
+    if (!ui.controlsOpen && (game.phase() == Phase::Cleared || game.phase() == Phase::Finished)) {
+        if (CheckCollisionPointRec(*mouse, nextResultButton)) {
+            if (custom) return true;
+            game.advance();
+            hintIndex = -1;
+            ui.feedback = {};
+        } else if (game.phase() == Phase::Cleared && CheckCollisionPointRec(*mouse, retryResultButton)) {
+            if (game.retryReplay()) ui.feedback = {};
+        }
+    }
     if (custom) return CheckCollisionPointRec(*mouse, backButton);
     if (CheckCollisionPointRec(*mouse, openEditorButton)) return true;
     for (std::size_t level = 0; level < relay::levelCount; ++level) {
         if (CheckCollisionPointRec(*mouse, levelButton(level))) {
             selectUnlockedLevel(game, progress, level, hintIndex);
+            if (progress.unlocked(level)) ui.feedback = {};
             break;
         }
     }
@@ -880,22 +1015,35 @@ bool readEditorControls(relay::LevelEditor& editor, char& brush, EditorNotice& n
     bool save = false;
     bool copy = false;
     bool paste = false;
+    bool undo = false;
+    bool redo = false;
     for (int key = GetKeyPressed(); key != 0; key = GetKeyPressed()) {
-        if (key == KEY_ESCAPE) return true;
+        if (key == KEY_ESCAPE) {
+            editor.endStroke();
+            return true;
+        }
         if (key == KEY_ENTER || key == KEY_KP_ENTER) play = true;
         if (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)) {
             if (key == KEY_S) save = true;
             if (key == KEY_C) copy = true;
             if (key == KEY_V) paste = true;
+            const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+            if (key == KEY_Z && !shift) undo = true;
+            if (key == KEY_Y || (key == KEY_Z && shift)) redo = true;
         }
     }
 
     if (mouse && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-        if (CheckCollisionPointRec(*mouse, backButton)) return true;
+        if (CheckCollisionPointRec(*mouse, backButton)) {
+            editor.endStroke();
+            return true;
+        }
         play = play || CheckCollisionPointRec(*mouse, testButton);
         save = save || CheckCollisionPointRec(*mouse, saveButton);
         copy = copy || CheckCollisionPointRec(*mouse, copyButton);
         paste = paste || CheckCollisionPointRec(*mouse, pasteButton);
+        undo = undo || CheckCollisionPointRec(*mouse, undoButton);
+        redo = redo || CheckCollisionPointRec(*mouse, redoButton);
         if (CheckCollisionPointRec(*mouse, resetButton)) {
             editor.reset();
             notice = EditorNotice::None;
@@ -910,14 +1058,20 @@ bool readEditorControls(relay::LevelEditor& editor, char& brush, EditorNotice& n
 
     const bool erase = IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
     const bool paint = IsMouseButtonDown(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
-    if (mouse && (erase || paint)) {
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) editor.endStroke();
+    if (undo || redo) {
+        if (undo ? editor.undo() : editor.redo()) notice = undo ? EditorNotice::Undone : EditorNotice::Redone;
+    } else if (mouse && (erase || paint)) {
         if (const auto cell = canvasCell(*mouse)) {
+            editor.beginStroke();
             const char tile = erase ? '.' : brush;
             if (editor.layout()[cell->y][cell->x] != tile) {
                 editor.paint(*cell, tile);
                 notice = EditorNotice::None;
             }
         }
+    } else if (!erase && !paint) {
+        editor.endStroke();
     }
     if (paste) {
         const char* clipboard = GetClipboardText();
@@ -935,6 +1089,7 @@ bool readEditorControls(relay::LevelEditor& editor, char& brush, EditorNotice& n
     }
     if (save) notice = editor.save(editorPath) ? EditorNotice::Saved : EditorNotice::SaveFailed;
     if (play && editor.issue() == relay::LayoutIssue::None) {
+        editor.endStroke();
         testGame.emplace();
         if (!testGame->playCustomLevel(editor.layout())) testGame.reset();
     }
@@ -948,8 +1103,8 @@ int main() {
     disableGameInputMethod();
 #endif
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
-    InitWindow(1024, 693, "Shadow Relay");
-    SetWindowMinSize(790, 535);
+    InitWindow(1024, 723, "Shadow Relay");
+    SetWindowMinSize(790, 558);
     SetExitKey(KEY_NULL);
     SetTargetFPS(60);
 
@@ -970,19 +1125,22 @@ int main() {
     bool showShadowHint = true;
     bool progressSaved = true;
     int hintIndex = -1;
+    PlayUi playUi;
     constexpr Rectangle source{0, 0, screenWidth, -screenHeight};
 
     while (!WindowShouldClose()) {
         const Rectangle viewport = canvasViewport();
         const auto mouse = mouseOnCanvas(viewport);
         if (testGame) {
-            if (readControls(*testGame, progress, progressPath, showShadowHint, mouse, progressSaved, hintIndex)) {
+            if (readControls(*testGame, progress, progressPath, showShadowHint, mouse, progressSaved, hintIndex, playUi)) {
                 testGame.reset();
+                playUi = {};
             }
         } else if (editing) {
             if (readEditorControls(editor, brush, editorNotice, editorPath, mouse, testGame)) editing = false;
         } else {
-            editing = readControls(game, progress, progressPath, showShadowHint, mouse, progressSaved, hintIndex);
+            editing = readControls(game, progress, progressPath, showShadowHint, mouse, progressSaved, hintIndex, playUi);
+            if (editing) playUi = {};
         }
 
         BeginTextureMode(canvas);
@@ -992,10 +1150,11 @@ int main() {
         } else {
             const Game& activeGame = testGame ? *testGame : game;
             drawHeader(activeGame, type, progress, progressSaved);
-            drawBoard(activeGame, type, showShadowHint);
+            drawPhaseStrip(activeGame, type);
+            drawBoard(activeGame, type, showShadowHint, playUi.feedback);
             drawTimeline(activeGame, type);
             drawGuide(activeGame, type, hintIndex);
-            drawSidebar(activeGame, type, progress, showShadowHint, hintIndex);
+            drawSidebar(activeGame, type, progress, showShadowHint, hintIndex, playUi.controlsOpen);
             if (activeGame.phase() == Phase::Finished) drawFinish(type);
         }
         EndTextureMode();

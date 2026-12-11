@@ -4,7 +4,7 @@
 
 ![第二关玩法演示：录下路线，影子踩住踏板开门，玩家走到出口](media/shadow-relay-level-2.gif)
 
-[下载 v0.5.0 Windows 64 位试玩包（ZIP）](https://raw.githubusercontent.com/hi-jingjie/shadow-relay/main/playtest/ShadowRelay-v0.5.0-windows-x64.zip)，解压后双击 `ShadowRelay.exe`。试玩无需安装 VS Code 或编译器。
+[下载 v0.6.0 Windows 64 位试玩包（ZIP）](https://raw.githubusercontent.com/hi-jingjie/shadow-relay/main/playtest/ShadowRelay-v0.6.0-windows-x64.zip)，解压后双击 `ShadowRelay.exe`。试玩无需安装 VS Code 或编译器。
 
 第一关先按两次 `D`，然后按 `Tab` 回到起点。绕过墙壁走到绿色出口，按 `Enter` 进入下一关。后续关卡要利用影子的路线来开门。
 
@@ -19,6 +19,7 @@
 | K | 逐条查看解谜提示，再按一次收起 |
 | R | 重开本关 |
 | Enter | 通关后继续 |
+| F1 | 展开或收起完整操作说明 |
 | 1–5 | 选择已解锁的关卡，也可以点击顶部关卡按钮 |
 | V | 打开关卡编辑器 |
 
@@ -28,9 +29,13 @@
 
 第四关的 C 门在踏板变空的那一回合和接下来的一回合还能穿过。到达出口会显示录制步数和回放步数，两项相加得出总步数。每关有步数挑战，部分关卡还要求当次回放不按 `T` 重试。最佳步数和解锁进度保存在本机的 `%LOCALAPPDATA%/ShadowRelay/progress.txt`。
 
+棋盘上方显示当前阶段，录下第一步后可以点击 `Tab` 按钮继续。踏板生效和门开启时，棋盘上的对应格子会亮起，C 门有余时会直接在门格显示。通关后可以在成绩面板点击重试或下一关。
+
 在编辑器里选择地块，左键放置，右键擦除。地图要有一个起点、一个出口，并为每种门配上同字母的踏板。点击「试玩」或按 `Enter` 可以试关，按 `Esc` 回到编辑状态。「保存」会把当前草稿写入本机的 `%LOCALAPPDATA%/ShadowRelay/custom-level.txt`，重启游戏后仍能载入。试玩自制地图不会改变战役成绩或解锁进度。
 
-地图布局通过检查后，点击「复制地图码」或按 `Ctrl+C`，就能把这段文字发给朋友。对方用 v0.5.0 打开编辑器，复制这段文字，再点击「粘贴地图码」或按 `Ctrl+V`。导入后可直接试玩，也可以手动保存到草稿。
+地图布局通过检查后，点击「复制地图码」或按 `Ctrl+C`，就能把这段文字发给朋友。对方用 v0.5.0 或更新版本打开编辑器，复制这段文字，再点击「粘贴地图码」或按 `Ctrl+V`。导入后可直接试玩，也可以手动保存到草稿。
+
+编辑器中按 `Ctrl+Z` 撤销，按 `Ctrl+Y` 重做。一次拖画、一次重置或一次粘贴算一个编辑操作。
 
 五张地图和规则在 [`src/game.cpp`](src/game.cpp)，界面在 [`src/main.cpp`](src/main.cpp)，提示和挑战在 [`src/guides.hpp`](src/guides.hpp)。成绩和编辑器存档分别由 [`src/progress.cpp`](src/progress.cpp) 和 [`src/editor.cpp`](src/editor.cpp) 管理。
 

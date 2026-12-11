@@ -172,6 +172,32 @@ void checkSharing() {
     expect(author.shareCode().empty(), "An unfinished draft should still save locally but cannot be shared");
 }
 
+void checkHistory() {
+    LevelEditor editor;
+    const auto starter = editor.layout();
+    expect(!editor.canUndo() && !editor.canRedo(), "Starting the editor must not create a history entry");
+    editor.beginStroke();
+    editor.paint({3, 3}, '#');
+    editor.paint({4, 3}, '#');
+    editor.endStroke();
+    const auto wall = editor.layout();
+    expect(editor.undo() && editor.layout() == starter && !editor.canUndo(),
+           "One undo should remove the entire mouse stroke");
+    expect(editor.redo() && editor.layout() == wall, "Redo should restore the whole stroke");
+    const auto code = editor.shareCode();
+    editor.paint({3, 3}, 'E');
+    const auto moved = editor.layout();
+    expect(editor.importShareCode(code) && editor.layout() == wall, "The share code should apply the original wall");
+    expect(!editor.importShareCode("SR1-invalid") && editor.undo() && editor.layout() == moved,
+           "Undo after importing should restore the prior draft even after an invalid paste");
+    expect(editor.redo() && editor.layout() == wall && editor.undo(), "Redo should also support imported layouts");
+    editor.paint({5, 3}, '#');
+    expect(!editor.canRedo(), "A new edit after undo should discard the redo branch");
+    const auto final = editor.layout();
+    editor.reset();
+    expect(editor.undo() && editor.layout() == final, "Undo should recover a reset layout");
+}
+
 }  // namespace
 
 int main() {
@@ -184,6 +210,7 @@ int main() {
     checkPersistence(temp.path / "slot" / "custom-level.txt");
     checkMalformedFiles(temp.path / "malformed.txt");
     checkSharing();
+    checkHistory();
 
     if (failures != 0) return EXIT_FAILURE;
     std::cout << "Custom level editing and draft storage passed.\n";

@@ -28,33 +28,78 @@ fs::path createDraftDirectory(const fs::path& parent) {
     return {};
 }
 
+LevelLayout starterLayout() {
+    LevelLayout layout{};
+    for (auto& row : layout) {
+        row.fill('.');
+        row.front() = '#';
+        row.back() = '#';
+    }
+    layout.front().fill('#');
+    layout.back().fill('#');
+    layout[2][2] = 'S';
+    layout[rows - 3][columns - 3] = 'E';
+    return layout;
+}
+
 }  // namespace
 
-LevelEditor::LevelEditor() {
-    reset();
+LevelEditor::LevelEditor() : layout_(starterLayout()) {}
+
+void LevelEditor::beginStroke() { strokeActive_ = true; }
+
+void LevelEditor::endStroke() {
+    strokeActive_ = false;
+    strokeRecorded_ = false;
+}
+
+bool LevelEditor::canUndo() const { return !undo_.empty(); }
+bool LevelEditor::canRedo() const { return !redo_.empty(); }
+
+bool LevelEditor::undo() {
+    endStroke();
+    if (!canUndo()) return false;
+    redo_.push_back(layout_);
+    layout_ = undo_.back();
+    undo_.pop_back();
+    return true;
+}
+
+bool LevelEditor::redo() {
+    endStroke();
+    if (!canRedo()) return false;
+    undo_.push_back(layout_);
+    layout_ = redo_.back();
+    redo_.pop_back();
+    return true;
+}
+
+void LevelEditor::changeLayout(const LevelLayout& next) {
+    if (next == layout_) return;
+    if (!strokeRecorded_) {
+        undo_.push_back(layout_);
+        redo_.clear();
+        strokeRecorded_ = strokeActive_;
+    }
+    layout_ = next;
 }
 
 bool LevelEditor::paint(Position tile, char value) {
     if (tile.x < 0 || tile.x >= columns || tile.y < 0 || tile.y >= rows || !isLayoutTile(value)) {
         return false;
     }
+    auto next = layout_;
     if (value == 'S' || value == 'E') {
-        for (auto& row : layout_) std::replace(row.begin(), row.end(), value, '.');
+        for (auto& row : next) std::replace(row.begin(), row.end(), value, '.');
     }
-    layout_[tile.y][tile.x] = value;
+    next[tile.y][tile.x] = value;
+    changeLayout(next);
     return true;
 }
 
 void LevelEditor::reset() {
-    for (auto& row : layout_) {
-        row.fill('.');
-        row.front() = '#';
-        row.back() = '#';
-    }
-    layout_.front().fill('#');
-    layout_.back().fill('#');
-    layout_[2][2] = 'S';
-    layout_[rows - 3][columns - 3] = 'E';
+    endStroke();
+    changeLayout(starterLayout());
 }
 
 LayoutIssue LevelEditor::issue() const {
@@ -96,7 +141,8 @@ bool LevelEditor::importShareCode(std::string_view code) {
         }
     }
     if (validateLayout(imported) != LayoutIssue::None) return false;
-    layout_ = imported;
+    endStroke();
+    changeLayout(imported);
     return true;
 }
 
